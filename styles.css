@@ -146,9 +146,7 @@ kbd { background: rgba(255,255,255,.14); border-radius: 5px; padding: 1px 6px; f
 .cp-trailer-cover { grid-column: span 2; }
 
 .checklist { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.checklist li { display: grid; grid-template-columns: 24px 1fr; gap: 10px; padding: 12px; border-radius: 10px; background: rgba(0,0,0,.18); border: 1px solid var(--card-line); }
-.checklist li.done { opacity: .6; }
-.checklist input { width: 20px; height: 20px; margin-top: 2px; }
+.checklist li { padding: 12px 14px; border-radius: 10px; background: rgba(0,0,0,.18); border: 1px solid var(--card-line); }
 .checklist b { display: block; }
 .checklist span { color: var(--muted); font-size: 14px; }
 .trailer { display: grid; grid-template-columns: 200px 1fr; gap: 14px; padding: 12px; border-radius: 12px; background: rgba(0,0,0,.18); border: 1px solid var(--card-line); margin-bottom: 12px; }

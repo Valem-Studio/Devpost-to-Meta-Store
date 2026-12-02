@@ -63,7 +63,7 @@
     slug: '', project: null,
     text: { name: '', short: '', long: '', keywords: '' },
     images: [], selected: [], coverId: '', coverTitle: '', coverTitleEdited: false,
-    nextId: 1, checklist: {}
+    nextId: 1
   };
 
   function setStatus(id, msg, kind) {
@@ -581,10 +581,7 @@
     { id: 'category', t: 'Category and genres', d: 'App Metadata > Categorization in the Developer Dashboard.', link: LINKS.metadata },
     { id: 'specs', t: 'Specs', d: 'Game modes, supported controllers (say hand tracking!), play area, player modes, comfort level, internet connection, languages.', link: LINKS.metadata },
     { id: 'details', t: 'Publisher name, website, privacy policy link', d: 'The privacy policy link is required.', link: LINKS.metadata },
-    { id: 'rating', t: 'Content rating (IARC)', d: 'A developer contact email and an IARC certificate, requested from the Dashboard.', link: LINKS.metadata },
-    { id: 'comingsoon', t: 'Coming Soon page (recommended)', d: 'People can wishlist your app up to 360 days before launch. Only possible during your first app submission.', link: LINKS.prelaunch },
-    { id: 'testers', t: 'A release channel for testers', d: 'Private channel, invite by email or link. Up to 2,500 testers, 18 or older.', link: LINKS.channels },
-    { id: 'competition', t: 'Entered the Meta Start competition?', d: 'Keep your build in the "Competition" release channel until the winners are announced.', link: LINKS.rules }
+    { id: 'rating', t: 'Content rating (IARC)', d: 'A developer contact email and an IARC certificate, requested from the Dashboard.', link: LINKS.metadata }
   ];
 
   function renderChecklist() {
@@ -601,17 +598,7 @@
     const ul = $('#checklist');
     ul.textContent = '';
     for (const c of CHECKS) {
-      const box = el('input', { type: 'checkbox', 'aria-label': c.t });
-      box.checked = !!state.checklist[c.id];
-      const li = el('li', { class: box.checked ? 'done' : '' }, box,
-        el('div', {}, el('b', { text: c.t }), el('span', { text: c.d + ' ' }), el('a', { href: c.link, target: '_blank', rel: 'noopener', text: 'Details' })));
-      box.addEventListener('change', () => {
-        state.checklist[c.id] = box.checked;
-        li.className = box.checked ? 'done' : '';
-        if (state.slug) store.set('storekit:check:' + state.slug, state.checklist);
-        renderSummary();
-      });
-      ul.append(li);
+      ul.append(el('li', {}, el('b', { text: c.t }), el('span', { text: c.d + ' ' }), el('a', { href: c.link, target: '_blank', rel: 'noopener', text: 'Details' })));
     }
   }
 
@@ -625,7 +612,7 @@
       [textOk ? 'Ready' : 'Fix it', 'Store text'],
       [state.selected.length + ' / ' + SHOTS_NEEDED, 'Screenshots'],
       [String(COVERS.length), 'Covers'],
-      [CHECKS.filter((c) => state.checklist[c.id]).length + ' / ' + CHECKS.length, 'Checklist']
+      [String(CHECKS.length), 'Still to add']
     ];
     for (const [b, t] of items) s.append(el('div', {}, el('b', { text: b }), el('span', { text: t })));
   }
@@ -663,7 +650,7 @@
     for (const c of COVERS) lines.push('[ ] covers/' + c.key + '-' + c.w + 'x' + c.h + '.png: check the title is readable and away from the edges.');
     if (!state.coverTitle.trim()) lines.push('', 'No text on the covers yet: Meta asks for your exact app title on every cover except the icon.');
     lines.push('', 'Exact safe areas: Meta bleed templates, ' + LINKS.templates, '', '## Not on Devpost', '');
-    for (const c of CHECKS) lines.push(mark(state.checklist[c.id]) + ' ' + c.t + ': ' + c.d + ' (' + c.link + ')');
+    for (const c of CHECKS) lines.push('- ' + c.t + ': ' + c.d + ' (' + c.link + ')');
     lines.push('', '## Sources', '', '- Asset guidelines: ' + LINKS.assets, '- App metadata: ' + LINKS.metadata, '- Pre-launch listings: ' + LINKS.prelaunch, '- Release channels: ' + LINKS.channels, '');
     return lines.join('\n');
   }
@@ -747,7 +734,6 @@
     const drafts = makeDrafts(project);
     const saved = store.get('storekit:text:' + state.slug);
     state.text = saved && typeof saved.name === 'string' ? Object.assign({ name: '', short: '', long: '', keywords: '' }, saved) : drafts;
-    state.checklist = store.get('storekit:check:' + state.slug) || {};
     state.images = []; state.selected = []; state.coverId = '';
     state.coverTitle = state.text.name; state.coverTitleEdited = false;
     $('#cover-title').value = state.coverTitle;

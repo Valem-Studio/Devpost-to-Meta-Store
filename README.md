@@ -37,7 +37,7 @@ If you changed `app.js`, `styles.css`, `zip.js` or `config.js`, also raise the `
 
 ## When Meta changes the specs
 
-All Store numbers are at the top of `app.js`: `LIMITS` (text lengths), `SHOT_W` / `SHOT_H` (screenshots), `COVERS` (cover sizes and where the title goes) and `CHECKS` (the checklist). Sources:
+All Store numbers are at the top of `app.js`: `LIMITS` (text lengths), `SHOT_W` / `SHOT_H` (screenshots), `COVERS` (cover sizes and where the title goes) and `CHECKS` (the list of what Devpost doesn't have). Sources:
 - Asset guidelines: https://developers.meta.com/horizon/resources/asset-guidelines
 - App metadata: https://developers.meta.com/horizon/resources/publish-app-metadata
 - Pre-launch listings: https://developers.meta.com/horizon/resources/pre-launch-listings
