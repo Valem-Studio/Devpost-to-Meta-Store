@@ -76,13 +76,14 @@
   function initSource() {
     const ta = $('#paste-source');
     let timer = 0;
-    const tryLoad = () => {
+    const tryLoad = (fromButton) => {
       const html = ta.value;
-      if (!html.trim()) { setStatus('#source-status', ''); return; }
-      loadFromHtml(html);
+      if (!html.trim()) { setStatus('#source-status', fromButton ? 'Paste your Devpost page source first.' : '', fromButton ? 'bad' : ''); return; }
+      loadFromHtml(html, fromButton);
     };
     ta.addEventListener('paste', () => setTimeout(tryLoad, 0));
     ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(tryLoad, 400); });
+    $('#load-page').addEventListener('click', () => tryLoad(true));
 
     // A saved Devpost page (.html) dropped on step 1 also works.
     const card = $('#step-source');
@@ -159,18 +160,19 @@
 
   function slugify(t) { return String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'my-app'; }
 
-  function loadFromHtml(html) {
+  function loadFromHtml(html, force) {
     let project = null;
     try { project = parseDevpost(html); } catch (e) { project = null; }
     if (!project || !project.title || (!project.sections.length && !project.tagline)) {
       setStatus('#source-status', "This doesn't look like a Devpost project page. Copy the whole page source (Ctrl+A, then Ctrl+C).", 'bad');
       return;
     }
-    if (state.project && state.project.url === project.url && state.project.title === project.title) return;
+    if (!force && state.project && state.project.url === project.url && state.project.title === project.title) return;
     const m = project.url.match(/devpost\.com\/software\/([a-z0-9_-]+)/i);
     state.slug = m ? m[1].toLowerCase() : slugify(project.title);
     startProject(project);
     setStatus('#source-status', 'Loaded "' + project.title + '". Scroll down.', 'ok');
+    $('#step-text').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   /* ---------- Step 2: Store text ---------- */

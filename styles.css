@@ -166,6 +166,7 @@ kbd { background: rgba(255,255,255,.14); border-radius: 5px; padding: 1px 6px; f
 .steps { padding-left: 22px; margin: 4px 0 14px; }
 .steps li { margin-bottom: 6px; }
 #paste-source { min-height: 96px; }
+#load-page { margin-top: 10px; }
 
 /* Image picker (steps 3 and 4) */
 .pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin: 8px 0 10px; }

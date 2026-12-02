@@ -9,7 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Montserrat:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <!-- After editing a .js or .css file, raise ?v= so browsers don't keep an old copy (GitHub Pages lets them reuse files for 10 minutes). -->
+  <link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
   <header class="top">
@@ -31,6 +32,7 @@
         <li>Click below and press <kbd>Ctrl</kbd>+<kbd>V</kbd>.</li>
       </ol>
       <textarea id="paste-source" rows="4" placeholder="Paste your Devpost page source here" aria-label="Devpost page source"></textarea>
+      <button id="load-page" class="btn" type="button">Load my page</button>
       <p id="source-status" class="status" role="status"></p>
     </section>
 
@@ -87,8 +89,8 @@
       <a href="https://developers.meta.com/horizon/resources/publish-app-metadata" target="_blank" rel="noopener">app metadata</a>.</p>
   </footer>
 
-  <script src="config.js"></script>
-  <script src="zip.js"></script>
-  <script src="app.js"></script>
+  <script src="config.js?v=3"></script>
+  <script src="zip.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

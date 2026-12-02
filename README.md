@@ -33,6 +33,8 @@ To use your own image helper instead of wsrv.nl, deploy `worker/image-proxy.js` 
 
 Edit the files in this folder, then in GitHub Desktop: write a summary, **Commit to main**, then **Push origin**. GitHub Pages updates within a minute or two.
 
+If you changed `app.js`, `styles.css`, `zip.js` or `config.js`, also raise the `?v=` number on their lines in `index.html` (for example `app.js?v=3` to `app.js?v=4`). GitHub Pages lets browsers reuse a file for 10 minutes, and without a new number a visitor could get the new page with an old script, which breaks it.
+
 ## When Meta changes the specs
 
 All Store numbers are at the top of `app.js`: `LIMITS` (text lengths), `SHOT_W` / `SHOT_H` (screenshots), `COVERS` (cover sizes and where the title goes) and `CHECKS` (the checklist). Sources:
