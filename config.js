@@ -1,7 +1,8 @@
 /* Store Kit settings.
-   IMAGE_PROXY (optional): the address of your Cloudflare Worker from worker/image-proxy.js,
-   for example 'https://store-kit-images.yourname.workers.dev'.
-   Leave it empty and the tool still works: people save their Devpost images and drop them in. */
+   Devpost's image server doesn't let other websites edit its images, so the tool loads them through
+   wsrv.nl, a free image service. No setup needed.
+   IMAGE_PROXY (optional): to use your own Cloudflare Worker instead (worker/image-proxy.js), put its address here,
+   for example 'https://store-kit-images.yourname.workers.dev'. */
 window.STORE_KIT_CONFIG = {
   IMAGE_PROXY: ''
 };

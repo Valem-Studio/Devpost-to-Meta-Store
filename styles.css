@@ -161,6 +161,37 @@ kbd { background: rgba(255,255,255,.14); border-radius: 5px; padding: 1px 6px; f
 .summary span { color: var(--muted); font-size: 13px; }
 
 .foot { color: var(--muted); font-size: 13px; padding-bottom: 40px; }
+
+/* Step 1 */
+.steps { padding-left: 22px; margin: 4px 0 14px; }
+.steps li { margin-bottom: 6px; }
+#paste-source { min-height: 96px; }
+
+/* Image picker (steps 3 and 4) */
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin: 8px 0 10px; }
+.pick-grid.small-tiles { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+.tile {
+  position: relative; display: block; padding: 0; border: 3px solid transparent; border-radius: 12px; overflow: hidden;
+  background: rgba(0,0,0,.3); color: var(--text); font: inherit; cursor: pointer; text-align: left;
+}
+.tile img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; }
+.tile:hover { border-color: rgba(255,255,255,.35); }
+.tile.on { border-color: var(--accent2); box-shadow: 0 0 0 3px rgba(0,194,209,.25); }
+.tile:disabled { cursor: default; opacity: .7; }
+.tile .badge {
+  position: absolute; top: 8px; left: 8px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent2); color: #04121a; font-weight: 800;
+}
+.tile .size { display: block; padding: 6px 10px; font-size: 12px; color: var(--muted); }
+.tile .size.warn { color: var(--warn); }
+.tile .size.bad { color: var(--bad); }
+.tile .ph { aspect-ratio: 16/9; display: grid; place-items: center; padding: 10px; text-align: center; font-size: 13px; color: var(--muted); }
+.tile .ph.bad { color: var(--bad); }
+.tile.add { display: grid; place-items: center; align-content: center; aspect-ratio: 16/10; border: 2px dashed rgba(255,255,255,.3); background: rgba(0,0,0,.15); }
+.tile.add span { font-size: 40px; line-height: 1; }
+.tile.add small { color: var(--muted); }
+.cover-text { max-width: 520px; margin-top: 16px; }
+.cover-previews { margin-top: 16px; }
 body[data-only] main > section:not(.only), body[data-only] .foot { display: none; }
 body[data-only] .top { padding: 24px 0 12px; }
 body[data-only] .top .lede, body[data-only] .top .privacy { display: none; }

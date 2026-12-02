@@ -1,6 +1,6 @@
 /* Devpost to Store Kit
-   Turns a Devpost project page into a Meta Horizon Store starter folder.
-   Everything runs in the browser. No server, no upload. */
+   Paste a Devpost project page, get a Meta Horizon Store starter folder.
+   Runs in the browser. Devpost images are loaded through wsrv.nl (or your own image proxy, see config.js). */
 (function () {
   'use strict';
 
@@ -38,16 +38,18 @@
   };
   const LIMITS = { name: 40, short: 500, long: 1500 };
   const SHOT_W = 2560, SHOT_H = 1440, SHOTS_NEEDED = 5;
-  // safe: [x, y, w, h] as fractions. Approximate, see Meta's bleed templates for exact areas.
+  // safe: [x, y, w, h] as fractions, where the title goes. Approximate, see Meta's bleed templates for exact areas.
   const COVERS = [
     { key: 'hero', label: 'Hero cover', w: 3000, h: 900, safe: [0.25, 0.12, 0.5, 0.76] },
-    { key: 'landscape', label: 'Cover landscape', w: 2560, h: 1440, safe: [0.12, 0.15, 0.76, 0.7] },
-    { key: 'square', label: 'Cover square', w: 1440, h: 1440, safe: [0.1, 0.2, 0.8, 0.6] },
-    { key: 'portrait', label: 'Cover portrait', w: 1008, h: 1440, safe: [0.08, 0.25, 0.84, 0.5] },
+    { key: 'landscape', label: 'Landscape', w: 2560, h: 1440, safe: [0.12, 0.15, 0.76, 0.7] },
+    { key: 'square', label: 'Square', w: 1440, h: 1440, safe: [0.1, 0.2, 0.8, 0.6] },
+    { key: 'portrait', label: 'Portrait', w: 1008, h: 1440, safe: [0.08, 0.25, 0.84, 0.5] },
     { key: 'mini', label: 'Mini landscape', w: 1080, h: 360, safe: [0.15, 0.12, 0.7, 0.76] },
     { key: 'icon', label: 'Icon', w: 512, h: 512, safe: [0.1, 0.1, 0.8, 0.8], noTitle: true },
-    { key: 'trailer-cover', label: 'Trailer cover image', w: 2560, h: 1440, safe: [0.12, 0.15, 0.76, 0.7] }
+    { key: 'trailer-cover', label: 'Trailer cover', w: 2560, h: 1440, safe: [0.12, 0.15, 0.76, 0.7] }
   ];
+  const COVER_FONT = { weight: '800', family: 'Montserrat' };
+  const COVER_DARKEN = 35;
   const JUDGE_RE = /\b(hackathons?|judges?|judging|devpost|competitions?|submissions?|submitted|deadlines?|prizes?|game jam|this weekend)\b/i;
   const KEYWORDS = ['hand tracking', 'mixed reality', 'passthrough', 'puzzle', 'crossword', 'word game', 'fitness', 'workout',
     'boxing', 'music', 'rhythm', 'piano', 'guitar', 'drums', 'dance', 'drawing', 'painting', 'art', 'sculpting', 'meditation',
@@ -58,39 +60,11 @@
     'training', 'sign language', 'magic', 'gardening', 'tabletop'];
 
   const state = {
-    url: '', slug: '', project: null, drafts: null,
+    slug: '', project: null,
     text: { name: '', short: '', long: '', keywords: '' },
-    images: [], nextId: 1, keyArt: null, logo: null,
-    cover: { imageId: '', font: '800 |Montserrat', color: '#ffffff', pos: 'center', darken: 35, fx: 50, fy: 50, safe: true, iconTitle: false, title: '' },
-    checklist: {}, lastPayload: ''
+    images: [], selected: [], coverId: '', coverTitle: '', coverTitleEdited: false,
+    nextId: 1, checklist: {}
   };
-
-  /* ---------- Step 1: getting the page ---------- */
-  function parseDevpostUrl(v) {
-    try {
-      const u = new URL(String(v).trim());
-      if (!/(^|\.)devpost\.com$/i.test(u.hostname)) return null;
-      const m = u.pathname.match(/^\/software\/([a-z0-9][a-z0-9_-]*)/i);
-      return m ? { url: 'https://devpost.com/software/' + m[1], slug: m[1].toLowerCase() } : null;
-    } catch (e) { return null; }
-  }
-
-  function toolUrl() {
-    const u = new URL(location.href);
-    u.hash = ''; u.search = '';
-    return u.href.replace(/index\.html$/, '');
-  }
-
-  function bookmarkletCode(target) {
-    const T = JSON.stringify(target);
-    return '(function(){var T=' + T + ',o=new URL(T).origin;' +
-      "if(!/(^|\\.)devpost\\.com$/.test(location.hostname)||location.pathname.indexOf('/software/')!==0){alert('Store Kit: open your Devpost project page first (devpost.com/software/...)');return;}" +
-      "var d={type:'devpost-page',url:location.href,html:document.documentElement.outerHTML},done=false;" +
-      "window.addEventListener('message',function(e){if(e.origin===o&&e.data==='store-kit-ack')done=true;});" +
-      "var w=window.open(T+'#from-devpost','store-kit');" +
-      "if(!w){alert('Store Kit: pop-up blocked. Allow pop-ups for devpost.com, or use the paste option.');return;}" +
-      'var n=0;(function p(){if(done||n++>60)return;try{w.postMessage(d,o);}catch(x){}setTimeout(p,500);})();})();';
-  }
 
   function setStatus(id, msg, kind) {
     const s = $(id);
@@ -98,62 +72,28 @@
     s.className = 'status' + (kind ? ' ' + kind : '');
   }
 
+  /* ---------- Step 1: paste ---------- */
   function initSource() {
-    window.name = 'store-kit';
-    const bm = $('#bookmarklet');
-    bm.href = 'javascript:' + encodeURIComponent(bookmarkletCode(toolUrl()));
-    bm.addEventListener('click', (e) => {
-      e.preventDefault();
-      setStatus('#source-status', 'Drag this button to your bookmarks bar, then click it on your Devpost page.', '');
-    });
+    const ta = $('#paste-source');
+    let timer = 0;
+    const tryLoad = () => {
+      const html = ta.value;
+      if (!html.trim()) { setStatus('#source-status', ''); return; }
+      loadFromHtml(html);
+    };
+    ta.addEventListener('paste', () => setTimeout(tryLoad, 0));
+    ta.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(tryLoad, 400); });
 
-    const urlInput = $('#devpost-url');
-    const openBtn = $('#open-devpost');
-    urlInput.addEventListener('input', () => {
-      const p = parseDevpostUrl(urlInput.value);
-      openBtn.disabled = !p;
-      $('#url-hint').textContent = urlInput.value && !p ? 'This should look like https://devpost.com/software/your-project' : '';
-      if (p) { state.url = p.url; state.slug = p.slug; }
-    });
-    openBtn.addEventListener('click', () => { if (state.url) window.open(state.url, '_blank'); });
-
-    $('#use-paste').addEventListener('click', () => {
-      const html = $('#paste-source').value;
-      if (!html.trim()) { setStatus('#source-status', 'Paste the page source first.', 'bad'); return; }
-      loadFromHtml(html, state.url, 'paste');
-    });
-
+    // A saved Devpost page (.html) dropped on step 1 also works.
     const card = $('#step-source');
-    card.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+    card.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
     card.addEventListener('drop', async (e) => {
       const f = [...(e.dataTransfer?.files || [])].find((x) => /\.html?$/i.test(x.name) || x.type === 'text/html');
       if (!f) return;
       e.preventDefault();
-      loadFromHtml(await f.text(), state.url, 'file');
+      loadFromHtml(await f.text());
     });
-
-    $('#load-demo').addEventListener('click', loadDemo);
-
-    window.addEventListener('message', (e) => {
-      let host = '';
-      try { host = new URL(e.origin).hostname; } catch (x) { return; }
-      if (!/(^|\.)devpost\.com$/i.test(host)) return;
-      const d = e.data;
-      if (!d || d.type !== 'devpost-page' || typeof d.html !== 'string') return;
-      try { if (e.source) e.source.postMessage('store-kit-ack', e.origin); } catch (x) { /* ignore */ }
-      const key = d.url + ':' + d.html.length;
-      if (key === state.lastPayload) return;
-      state.lastPayload = key;
-      const p = parseDevpostUrl(d.url);
-      if (p) { state.url = p.url; state.slug = p.slug; urlInput.value = p.url; }
-      loadFromHtml(d.html, d.url, 'bookmark');
-      window.focus();
-    });
-
-    if (location.hash === '#from-devpost') setStatus('#source-status', 'Waiting for your Devpost page...', '');
   }
-
-  function hasFiles(e) { return [...(e.dataTransfer?.types || [])].includes('Files'); }
 
   /* ---------- Parsing a Devpost page ---------- */
   const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
@@ -167,13 +107,13 @@
     return null;
   }
 
-  function parseDevpost(html, url) {
+  function parseDevpost(html) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const meta = (p) => doc.querySelector('meta[property="' + p + '"]')?.getAttribute('content') || '';
     const titleEl = doc.querySelector('#app-title');
     const title = clean(titleEl?.textContent) || clean(meta('og:title')).replace(/\s*\|\s*Devpost$/i, '');
     const tagline = clean(titleEl?.parentElement?.querySelector('p.large')?.textContent) || clean(meta('og:description'));
-    const pageUrl = doc.querySelector('link[rel="canonical"]')?.getAttribute('href') || meta('og:url') || url || '';
+    const pageUrl = doc.querySelector('link[rel="canonical"]')?.getAttribute('href') || meta('og:url') || '';
 
     const left = doc.querySelector('#app-details-left');
     const storyRoot = left ? [...left.children].find((c) => !c.id && !c.classList.contains('app-links') && c.querySelector('h1,h2,h3,h4,p')) : null;
@@ -195,49 +135,43 @@
       push();
     }
 
-    const builtWith = [];
-    const seen = new Set();
-    doc.querySelectorAll('#built-with li').forEach((li) => {
-      const t = clean(li.textContent).toLowerCase();
-      if (t && !seen.has(t)) { seen.add(t); builtWith.push(t); }
-    });
-    const links = [...doc.querySelectorAll('.app-links a[href]')].map((a) => a.getAttribute('href')).filter((h) => /^https?:\/\//i.test(h));
-
     const gallery = [];
     const gseen = new Set();
     doc.querySelectorAll('#gallery a[href]').forEach((a) => {
       const h = a.getAttribute('href');
       if (!/^https:\/\//i.test(h) || !/\.(png|jpe?g|gif|webp)(\?|$)/i.test(h) || gseen.has(h)) return;
       gseen.add(h);
-      const img = a.querySelector('img');
-      const thumb = img?.getAttribute('src');
-      gallery.push({ url: h, thumb: thumb && /^https:\/\//i.test(thumb) ? thumb : h, alt: clean(img?.getAttribute('alt')) });
+      gallery.push({ url: h, alt: clean(a.querySelector('img')?.getAttribute('alt')) });
     });
     const videos = [];
     doc.querySelectorAll('#gallery iframe[src], iframe.video-embed[src]').forEach((f) => {
       const v = normalizeVideo(f.getAttribute('src'));
       if (v && !videos.some((x) => x.url === v.url)) videos.push(v);
     });
+    const builtWith = [];
+    doc.querySelectorAll('#built-with li').forEach((li) => {
+      const t = clean(li.textContent).toLowerCase();
+      if (t && !builtWith.includes(t)) builtWith.push(t);
+    });
 
-    return { title, tagline, sections, builtWith, links, gallery, videos, thumbnail: meta('og:image'), url: pageUrl };
-  }
-
-  function loadFromHtml(html, url, how) {
-    let project;
-    try { project = parseDevpost(html, url); } catch (e) { project = null; }
-    if (!project || !project.title || (!project.sections.length && !project.tagline)) {
-      setStatus('#source-status', "This doesn't look like a Devpost project page. Check that you copied the whole source of devpost.com/software/...", 'bad');
-      return;
-    }
-    const p = parseDevpostUrl(project.url) || parseDevpostUrl(url);
-    if (p) { state.url = p.url; state.slug = p.slug; $('#devpost-url').value = p.url; }
-    if (!state.slug) state.slug = slugify(project.title);
-    startProject(project);
-    const via = how === 'bookmark' ? 'from the bookmark' : how === 'demo' ? '(sample project)' : 'from the page source';
-    setStatus('#source-status', 'Loaded "' + project.title + '" ' + via + '. Scroll down.', 'ok');
+    return { title, tagline, sections, gallery, videos, builtWith, url: pageUrl };
   }
 
   function slugify(t) { return String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'my-app'; }
+
+  function loadFromHtml(html) {
+    let project = null;
+    try { project = parseDevpost(html); } catch (e) { project = null; }
+    if (!project || !project.title || (!project.sections.length && !project.tagline)) {
+      setStatus('#source-status', "This doesn't look like a Devpost project page. Copy the whole page source (Ctrl+A, then Ctrl+C).", 'bad');
+      return;
+    }
+    if (state.project && state.project.url === project.url && state.project.title === project.title) return;
+    const m = project.url.match(/devpost\.com\/software\/([a-z0-9_-]+)/i);
+    state.slug = m ? m[1].toLowerCase() : slugify(project.title);
+    startProject(project);
+    setStatus('#source-status', 'Loaded "' + project.title + '". Scroll down.', 'ok');
+  }
 
   /* ---------- Step 2: Store text ---------- */
   function splitSentences(t) {
@@ -246,8 +180,7 @@
   }
   const ensurePeriod = (s) => { s = s.trim(); return /[.!?]$/.test(s) ? s : s + '.'; };
   const paraText = (x) => (typeof x === 'string' ? x : x.list.join('. '));
-
-  function findSection(p, re) { return p.sections.find((s) => re.test(s.heading)); }
+  const findSection = (p, re) => p.sections.find((s) => re.test(s.heading));
 
   // Two sentences that share most of their words (a tagline repeated in the story, for example).
   function similar(a, b) {
@@ -264,18 +197,12 @@
     for (const b of blocks) {
       const sep = out ? '\n\n' : '';
       let chunk = '';
-      if (b.list) {
-        for (const it of b.list) {
-          const n = chunk ? chunk + '\n' + '• ' + it : '• ' + it;
-          if ((out + sep + n).length > max) break;
-          chunk = n;
-        }
-      } else {
-        for (const s of b) {
-          const n = chunk ? chunk + ' ' + s : s;
-          if ((out + sep + n).length > max) break;
-          chunk = n;
-        }
+      const parts = b.list ? b.list.map((i) => '• ' + i) : b;
+      const joiner = b.list ? '\n' : ' ';
+      for (const s of parts) {
+        const n = chunk ? chunk + joiner + s : s;
+        if ((out + sep + n).length > max) break;
+        chunk = n;
       }
       if (!chunk) break;
       out += sep + chunk;
@@ -289,10 +216,11 @@
     const insp = findSection(p, /inspiration|why/i);
     const next = findSection(p, /what'?s next|what is next|next for|future|roadmap/i);
 
-    const tag = p.tagline ? ensurePeriod(p.tagline) : '';
-    const whatSentences = what.paras.filter((x) => typeof x === 'string').flatMap(splitSentences).filter(ok);
     const shortList = [];
-    for (const s of [tag, ...whatSentences]) if (s && !shortList.some((x) => similar(x, s))) shortList.push(s);
+    const tag = p.tagline ? ensurePeriod(p.tagline) : '';
+    for (const s of [tag, ...what.paras.filter((x) => typeof x === 'string').flatMap(splitSentences).filter(ok)]) {
+      if (s && !shortList.some((x) => similar(x, s))) shortList.push(s);
+    }
     let short = '';
     for (const s of shortList) { const n = short ? short + ' ' + s : s; if (n.length > LIMITS.short) break; short = n; }
 
@@ -309,13 +237,12 @@
       const s = next.paras.map(paraText).flatMap(splitSentences).filter(ok).slice(0, 2);
       if (s.length) blocks.push(["What's next: " + s[0], ...s.slice(1)]);
     }
-    const long = assemble(blocks, LIMITS.long);
 
     // Keywords come from what players see (title, tagline, "What it does"), not from the build story.
     const hay = [p.title, p.tagline, what.paras.map(paraText).join(' ')].join(' ').toLowerCase();
     const found = KEYWORDS.filter((k) => new RegExp('\\b' + k.replace(/[-\s]/g, '[- ]?') + '\\b').test(hay));
     if (/\bhands?\b/.test(hay) && !found.includes('hand tracking')) found.unshift('hand tracking');
-    return { name: p.title, short, long, keywords: found.slice(0, 10).join(', ') };
+    return { name: p.title, short, long: assemble(blocks, LIMITS.long), keywords: found.slice(0, 10).join(', ') };
   }
 
   const FIELDS = [
@@ -337,16 +264,13 @@
         const n = ta.value.length;
         counter.textContent = f.max ? n + ' / ' + f.max : n + ' characters';
         counter.className = 'counter' + (f.max && n > f.max ? ' over' : f.max && n > 0 ? ' good' : '');
-        if (f.key === 'name' && !state.cover.titleEdited) { state.cover.title = ta.value; $('#cover-title').value = ta.value; scheduleCovers(); }
-        saveText();
+        if (f.key === 'name' && !state.coverTitleEdited) { state.coverTitle = ta.value; $('#cover-title').value = ta.value; scheduleCovers(); }
+        if (state.slug) store.set('storekit:text:' + state.slug, state.text);
         renderTips();
         renderSummary();
       };
       ta.addEventListener('input', update);
-      const copy = el('button', { class: 'mini', type: 'button', text: 'Copy', onclick: () => copyText(ta.value, copy) });
-      box.append(el('div', { class: 'textfield' },
-        el('label', { class: 'field' }, el('span', {}, f.label, counter), ta),
-        el('div', { class: 'field-actions' }, copy)));
+      box.append(el('label', { class: 'field textfield' }, el('span', {}, f.label, counter), ta));
       update();
     }
   }
@@ -374,125 +298,56 @@
     for (const [kind, msg] of textTips()) box.append(el('div', { class: 'tip' + (kind === 'bad' ? ' bad' : ''), text: msg }));
   }
 
-  function renderStory() {
-    const v = $('#story-view');
-    v.textContent = '';
-    for (const s of state.project.sections) {
-      if (s.heading) v.append(el('h4', { text: s.heading }));
-      for (const x of s.paras) v.append(el('p', { text: typeof x === 'string' ? x : x.list.map((i) => '• ' + i).join('\n') }));
-    }
+  /* ---------- Images ---------- */
+  function proxied(url) {
+    const custom = String(CFG.IMAGE_PROXY || '').replace(/\/+$/, '');
+    if (custom) return custom + '/?url=' + encodeURIComponent(url);
+    return 'https://wsrv.nl/?url=' + encodeURIComponent(url.replace(/^https?:\/\//i, ''));
   }
 
-  function saveText() { if (state.slug) store.set('storekit:text:' + state.slug, state.text); }
-
-  function storyMarkdown() {
-    const p = state.project;
-    const lines = ['# ' + p.title, '', p.tagline, ''];
-    for (const s of p.sections) {
-      if (s.heading) lines.push('## ' + s.heading, '');
-      for (const x of s.paras) lines.push(typeof x === 'string' ? x : x.list.map((i) => '- ' + i).join('\n'), '');
-    }
-    return lines.join('\n');
-  }
-
-  function aiPrompt() {
-    const t = state.text;
-    return [
-      "I'm preparing my app's page for the Meta Horizon Store (Meta Quest). Please rewrite my Devpost story into Store text.",
-      '',
-      'Rules:',
-      '- App name: max 40 characters. Avoid "VR" in the name.',
-      '- Short description: max 500 characters. The first sentence is the hook: what the player does and why it is fun.',
-      '- Long description: max 1,500 characters. Short paragraphs and a few bullet points for key features.',
-      '- Write to players ("you"), not to judges. No hackathon or competition words. No claims you cannot back up.',
-      '- Say that it uses hand tracking if it does.',
-      '- Then give 5 to 10 search keywords, comma-separated.',
-      '- Give me the character count of each part.',
-      '',
-      'My current drafts:',
-      'Name: ' + t.name,
-      'Short description: ' + t.short,
-      'Long description: ' + t.long,
-      '',
-      'My Devpost story:',
-      storyMarkdown()
-    ].join('\n');
-  }
-
-  async function copyText(text, btn) {
-    try { await navigator.clipboard.writeText(text); } catch (e) {
-      const ta = el('textarea'); ta.value = text; document.body.append(ta); ta.select();
-      try { document.execCommand('copy'); } catch (x) { /* ignore */ }
-      ta.remove();
-    }
-    if (btn) { const o = btn.textContent; btn.textContent = 'Copied!'; setTimeout(() => { btn.textContent = o; }, 1400); }
-  }
-
-  /* ---------- Step 3: screenshots ---------- */
-  function renderGallery() {
-    const p = state.project;
-    const block = $('#gallery-block');
-    const g = $('#gallery');
-    g.textContent = '';
-    if (!p.gallery.length) { block.hidden = true; return; }
-    block.hidden = false;
-    for (const item of p.gallery) {
-      const img = el('img', { src: item.thumb, alt: item.alt || 'Devpost gallery image', loading: 'lazy', referrerpolicy: 'no-referrer' });
-      const size = el('span', { text: '' });
-      img.addEventListener('load', () => {
-        const probe = new Image();
-        probe.referrerPolicy = 'no-referrer';
-        probe.onload = () => { size.textContent = probe.naturalWidth + 'x' + probe.naturalHeight; };
-        probe.src = item.url;
-      });
-      g.append(el('div', { class: 'thumb' },
-        el('a', { href: item.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open full size' }, img),
-        el('div', {}, size, el('a', { href: item.url, target: '_blank', rel: 'noopener noreferrer', text: 'Full size' }))));
-    }
-    const proxy = String(CFG.IMAGE_PROXY || '').replace(/\/+$/, '');
-    const btn = $('#fetch-gallery');
-    if (proxy) {
-      btn.hidden = false;
-      $('#gallery-help').textContent = 'Load them into the kit in one click, then add better captures if you have them.';
-    } else {
-      btn.hidden = true;
-      $('#gallery-help').textContent = "Devpost's image server doesn't let other websites edit its images. Open each one (Full size), save it (right-click > Save image as), and drop the files below.";
-    }
-  }
-
-  async function fetchGallery() {
-    const proxy = String(CFG.IMAGE_PROXY || '').replace(/\/+$/, '');
-    const btn = $('#fetch-gallery');
-    btn.disabled = true;
-    let okCount = 0;
-    for (const item of state.project.gallery) {
-      try {
-        const r = await fetch(proxy + '/?url=' + encodeURIComponent(item.url));
-        if (!r.ok) throw new Error(r.status);
-        const blob = await r.blob();
-        await addImage(blob, (item.alt || 'devpost image').slice(0, 40), 'devpost');
-        okCount++;
-      } catch (e) { /* skip this one */ }
-    }
-    btn.disabled = false;
-    if (!okCount) $('#gallery-help').textContent = "Couldn't load the images automatically. Save them and drop them below instead.";
-  }
-
-  async function addImage(blob, name, source) {
-    let bitmap;
-    try { bitmap = await createImageBitmap(blob); } catch (e) { return null; }
-    return addBitmap(bitmap, name, source);
-  }
-
-  function addBitmap(bitmap, name, source) {
-    const img = { id: 'i' + state.nextId++, name: name || 'image', source, bitmap, w: bitmap.width, h: bitmap.height, hash: imageHash(bitmap) };
+  function newImage(name, source) {
+    const img = { id: 'i' + state.nextId++, name, source, status: 'loading', bitmap: null, w: 0, h: 0, hash: null, thumb: '' };
     state.images.push(img);
-    if (!state.cover.imageId) state.cover.imageId = img.id;
-    renderShots();
-    renderCoverSelect();
-    scheduleCovers();
-    renderSummary();
     return img;
+  }
+
+  function finishImage(img, bitmap) {
+    img.bitmap = bitmap; img.w = bitmap.width; img.h = bitmap.height; img.status = 'ok';
+    img.hash = imageHash(bitmap);
+    const c = document.createElement('canvas');
+    c.width = 320; c.height = 180;
+    drawCoverFit(c.getContext('2d'), bitmap, 320, 180, 0.5, 0.5, true);
+    img.thumb = c.toDataURL('image/jpeg', 0.82);
+  }
+
+  function dropImage(img) {
+    img.status = 'error';
+    state.selected = state.selected.filter((id) => id !== img.id);
+    if (state.coverId === img.id) state.coverId = state.images.find((x) => x.status !== 'error')?.id || '';
+  }
+
+  async function loadRemote(img, url) {
+    try {
+      const r = await fetch(proxied(url));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      finishImage(img, await createImageBitmap(await r.blob()));
+    } catch (e) {
+      dropImage(img);
+    }
+    refreshImages();
+  }
+
+  async function addFiles(files) {
+    for (const f of files) {
+      if (!/^image\/(png|jpeg|webp)$/.test(f.type)) continue;
+      const img = newImage(f.name, 'file');
+      try {
+        finishImage(img, await createImageBitmap(f));
+        if (state.selected.length < SHOTS_NEEDED) state.selected.push(img.id);
+        if (!state.coverId) state.coverId = img.id;
+      } catch (e) { dropImage(img); }
+      refreshImages();
+    }
   }
 
   // Difference hash: compares neighbouring pixels, so it follows the picture's structure, not its colors.
@@ -509,72 +364,90 @@
   }
   const hamming = (a, b) => a.reduce((n, v, i) => n + (v !== b[i] ? 1 : 0), 0);
 
-  function shotFlags(img, index) {
-    const flags = [];
-    if (img.w >= SHOT_W && img.h >= SHOT_H) flags.push(['ok', 'Full resolution (' + img.w + 'x' + img.h + ')']);
-    else if (img.w >= 1280 && img.h >= 720) flags.push(['warn', 'Upscaled from ' + img.w + 'x' + img.h + '. A native 2560x1440 capture is sharper.']);
-    else flags.push(['bad', 'Too small (' + img.w + 'x' + img.h + '). Replace it.']);
-    if (Math.abs(img.w / img.h - 16 / 9) > 0.03) flags.push(['warn', 'Not 16:9: it will be cropped.']);
-    for (let j = 0; j < index; j++) {
-      if (hamming(img.hash, state.images[j].hash) <= 8) { flags.push(['bad', 'Looks almost the same as #' + (j + 1) + '. Meta asks for 5 different screenshots.']); break; }
-    }
-    return flags;
+  function sizeNote(img) {
+    if (img.w >= SHOT_W && img.h >= SHOT_H) return ['ok', img.w + 'x' + img.h];
+    if (img.w >= 1280 && img.h >= 720) return ['warn', img.w + 'x' + img.h + ', will be upscaled'];
+    return ['bad', img.w + 'x' + img.h + ', too small'];
   }
 
-  function renderShots() {
-    const box = $('#shots');
-    box.textContent = '';
-    state.images.forEach((img, i) => {
-      const c = el('canvas', { width: '384', height: '216' });
-      drawCoverFit(c.getContext('2d'), img.bitmap, 384, 216, 0.5, 0.5, false);
-      const meta = el('div', { class: 'meta' }, el('b', { text: (i < SHOTS_NEEDED ? 'Screenshot ' + (i + 1) : 'Extra (not in the kit)') }));
-      for (const [k, m] of shotFlags(img, i)) meta.append(el('span', { class: 'flag ' + k, text: m }));
-      const actions = el('div', { class: 'actions' },
-        i > 0 ? el('button', { class: 'mini', type: 'button', text: 'Move up', onclick: () => { state.images.splice(i - 1, 0, state.images.splice(i, 1)[0]); renderShots(); } }) : null,
-        el('button', { class: 'mini', type: 'button', text: 'Use for covers', onclick: () => { state.cover.imageId = img.id; $('#cover-image').value = img.id; scheduleCovers(); } }),
-        el('button', { class: 'mini', type: 'button', text: 'Remove', onclick: () => removeImage(img.id) }));
-      box.append(el('div', { class: 'shot' + (i >= SHOTS_NEEDED ? ' extra' : '') }, c, meta, actions));
+  function shotWarnings() {
+    const sel = state.selected.map((id) => state.images.find((x) => x.id === id)).filter((x) => x && x.status === 'ok');
+    const out = [];
+    sel.forEach((img, i) => {
+      for (let j = 0; j < i; j++) if (hamming(img.hash, sel[j].hash) <= 8) { out.push('#' + (i + 1) + ' looks almost the same as #' + (j + 1) + '. Meta asks for 5 different screenshots.'); break; }
+      if (Math.abs(img.w / img.h - 16 / 9) > 0.03) out.push('#' + (i + 1) + ' is not 16:9, its edges will be cropped.');
     });
-    const n = Math.min(state.images.length, SHOTS_NEEDED);
+    if (sel.some((x) => x.w < SHOT_W)) out.push('Upscaled images pass the size check but are less sharp. Real captures at 2560x1440 are best.');
+    out.push('Check by eye: real in-app views, no text, banners or logos on them.');
+    return out;
+  }
+
+  function renderPicker() {
+    const grid = $('#pick-grid');
+    grid.textContent = '';
+    for (const img of state.images) {
+      const n = state.selected.indexOf(img.id);
+      let inner;
+      if (img.status === 'ok') {
+        const [k, note] = sizeNote(img);
+        inner = [el('img', { src: img.thumb, alt: img.name }), el('span', { class: 'size ' + k, text: note })];
+      } else if (img.status === 'loading') {
+        inner = [el('div', { class: 'ph', text: 'Loading...' })];
+      } else {
+        inner = [el('div', { class: 'ph bad', text: "Couldn't load this one. Save it and add it with the + tile." })];
+      }
+      const tile = el('button', {
+        type: 'button', class: 'tile' + (n >= 0 ? ' on' : ''), 'aria-pressed': n >= 0 ? 'true' : 'false', disabled: img.status !== 'ok',
+        onclick: () => toggleShot(img.id)
+      }, ...inner, n >= 0 ? el('span', { class: 'badge', text: String(n + 1) }) : null);
+      grid.append(tile);
+    }
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', multiple: true, hidden: true });
+    input.addEventListener('change', async () => { await addFiles([...input.files]); input.value = ''; });
+    grid.append(el('label', { class: 'tile add' }, el('span', { text: '+' }), el('small', { text: 'Add your own image' }), input));
+
+    const n = state.selected.length;
     const pill = $('#shot-count');
     pill.textContent = n + ' of ' + SHOTS_NEEDED;
-    pill.className = 'pill' + (n >= SHOTS_NEEDED ? ' ok' : '');
+    pill.className = 'pill' + (n === SHOTS_NEEDED ? ' ok' : '');
+    $('#shot-warnings').textContent = state.selected.length ? shotWarnings().join(' ') : '';
+  }
+
+  function toggleShot(id) {
+    const i = state.selected.indexOf(id);
+    if (i >= 0) state.selected.splice(i, 1);
+    else if (state.selected.length < SHOTS_NEEDED) state.selected.push(id);
+    else { $('#shot-warnings').textContent = 'You already picked 5. Click one to remove it first.'; return; }
+    renderPicker();
     renderSummary();
   }
 
-  function removeImage(id) {
-    const i = state.images.findIndex((x) => x.id === id);
-    if (i < 0) return;
-    state.images.splice(i, 1);
-    if (state.cover.imageId === id) state.cover.imageId = state.images[0]?.id || '';
-    renderShots(); renderCoverSelect(); scheduleCovers();
+  function renderCoverPicker() {
+    const grid = $('#cover-pick');
+    grid.textContent = '';
+    for (const img of state.images) {
+      if (img.status !== 'ok') continue;
+      const on = img.id === state.coverId;
+      grid.append(el('button', {
+        type: 'button', class: 'tile' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',
+        onclick: () => { state.coverId = img.id; renderCoverPicker(); scheduleCovers(); }
+      }, el('img', { src: img.thumb, alt: img.name })));
+    }
+    if (!grid.childElementCount) grid.append(el('p', { class: 'hint', text: 'Your images will appear here.' }));
   }
 
-  function initDrop() {
-    const dz = $('#drop-zone');
-    const take = async (files) => {
-      for (const f of files) if (/^image\/(png|jpeg|webp)$/.test(f.type)) await addImage(f, f.name, 'file');
-    };
-    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
-    dz.addEventListener('dragleave', () => dz.classList.remove('over'));
-    dz.addEventListener('drop', async (e) => {
-      e.preventDefault(); dz.classList.remove('over');
-      const files = [...(e.dataTransfer?.files || [])];
-      if (files.length) { await take(files); return; }
-      const uri = e.dataTransfer?.getData('text/uri-list');
-      if (uri) $('#gallery-help').textContent = 'That dropped a link, not a file. Save the image first, then drop the file.';
-    });
-    dz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#file-input').click(); } });
-    $('#file-input').addEventListener('change', async (e) => { await take([...e.target.files]); e.target.value = ''; });
-    $('#fetch-gallery').addEventListener('click', fetchGallery);
+  function refreshImages() {
+    renderPicker();
+    renderCoverPicker();
+    scheduleCovers();
+    renderSummary();
   }
 
-  /* ---------- Drawing helpers ---------- */
-  function drawCoverFit(ctx, src, W, H, fx, fy, hq = true) {
-    const sw0 = src.width, sh0 = src.height;
-    const s = Math.max(W / sw0, H / sh0);
+  /* ---------- Drawing ---------- */
+  function drawCoverFit(ctx, src, W, H, fx, fy, hq) {
+    const s = Math.max(W / src.width, H / src.height);
     let sw = W / s, sh = H / s;
-    let sx = (sw0 - sw) * fx, sy = (sh0 - sh) * fy;
+    let sx = (src.width - sw) * fx, sy = (src.height - sh) * fy;
     let img = src;
     if (hq) {
       while (sw > W * 2 && sh > H * 2) {
@@ -591,132 +464,78 @@
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
   }
 
+  const toPng = (c) => new Promise((res) => c.toBlob(res, 'image/png'));
+
   async function renderScreenshotPng(img) {
     const c = document.createElement('canvas');
     c.width = SHOT_W; c.height = SHOT_H;
     const x = c.getContext('2d');
     x.fillStyle = '#000'; x.fillRect(0, 0, SHOT_W, SHOT_H);
     drawCoverFit(x, img.bitmap, SHOT_W, SHOT_H, 0.5, 0.5, true);
-    const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+    const blob = await toPng(c);
     c.width = 0; c.height = 0;
     return blob;
   }
 
-  /* ---------- Step 4: covers ---------- */
-  function coverBitmap() {
-    if (state.cover.imageId === 'key' && state.keyArt) return state.keyArt;
-    return state.images.find((x) => x.id === state.cover.imageId)?.bitmap || state.keyArt || state.images[0]?.bitmap || null;
-  }
-
-  function renderCoverSelect() {
-    const sel = $('#cover-image');
-    const cur = state.cover.imageId;
-    sel.textContent = '';
-    if (state.keyArt) sel.append(el('option', { value: 'key', text: 'Your key art' }));
-    state.images.forEach((img, i) => sel.append(el('option', { value: img.id, text: 'Screenshot ' + (i + 1) + ' (' + img.w + 'x' + img.h + ')' })));
-    if (!sel.options.length) sel.append(el('option', { value: '', text: 'Add images in step 3 first' }));
-    sel.value = cur && [...sel.options].some((o) => o.value === cur) ? cur : sel.options[0].value;
-    state.cover.imageId = sel.value;
-  }
-
-  function fontParts() {
-    const [w, fam] = state.cover.font.split('|');
-    return { weight: w.trim(), family: fam };
-  }
-
-  function wrapTitle(ctx, text, maxW, maxH, weight, family) {
-    const font = (s) => weight + ' ' + s + 'px "' + family + '", Inter, sans-serif';
-    const fitOne = () => {
-      let s = Math.floor(maxH * 0.62);
-      ctx.font = font(s);
-      const w = ctx.measureText(text).width;
-      if (w > maxW) s = Math.floor(s * maxW / w);
-      return s;
-    };
-    const one = fitOne();
+  function fitTitle(ctx, text, maxW, maxH) {
+    const font = (s) => COVER_FONT.weight + ' ' + s + 'px "' + COVER_FONT.family + '", Inter, sans-serif';
+    let one = Math.floor(maxH * 0.62);
+    ctx.font = font(one);
+    const w1 = ctx.measureText(text).width;
+    if (w1 > maxW) one = Math.floor(one * maxW / w1);
     const words = text.split(/\s+/).filter(Boolean);
-    if (words.length < 2 || one >= maxH * 0.3) return { lines: [text], size: one, font };
-    let best = null;
-    for (let i = 1; i < words.length; i++) {
-      const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
-      let s = Math.floor(maxH / 2.2);
-      ctx.font = font(s);
-      const w = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
-      if (w > maxW) s = Math.floor(s * maxW / w);
-      if (!best || s > best.size) best = { lines: [a, b], size: s, font };
+    let best = { lines: [text], size: one };
+    if (words.length >= 2 && one < maxH * 0.3) {
+      for (let i = 1; i < words.length; i++) {
+        const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
+        let s = Math.floor(maxH / 2.2);
+        ctx.font = font(s);
+        const w = Math.max(ctx.measureText(a).width, ctx.measureText(b).width);
+        if (w > maxW) s = Math.floor(s * maxW / w);
+        if (s > best.size) best = { lines: [a, b], size: s };
+      }
     }
-    return best.size > one ? best : { lines: [text], size: one, font };
+    best.font = font(best.size);
+    return best;
   }
 
-  function drawCover(ctx, spec, W, H, opts) {
+  function drawCover(ctx, spec, W, H, bitmap, title) {
     ctx.save();
     ctx.fillStyle = '#10122a';
     ctx.fillRect(0, 0, W, H);
-    if (opts.bitmap) drawCoverFit(ctx, opts.bitmap, W, H, opts.fx, opts.fy, opts.hq);
-    else {
-      const g = ctx.createLinearGradient(0, 0, W, H);
-      g.addColorStop(0, '#5b3df5'); g.addColorStop(1, '#00a7c2');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    }
-    const [fx0, fy0, fw, fh] = spec.safe;
-    const box = { x: fx0 * W, y: fy0 * H, w: fw * W, h: fh * H };
-    const showTitle = !(spec.noTitle && !opts.iconTitle);
-    const dark = opts.darken / 100;
-    if (dark > 0) {
+    if (bitmap) drawCoverFit(ctx, bitmap, W, H, 0.5, 0.5, W > 600);
+    const [fx, fy, fw, fh] = spec.safe;
+    const box = { x: fx * W, y: fy * H, w: fw * W, h: fh * H };
+    const text = spec.noTitle ? '' : (title || '').trim();
+    if (text) {
+      const dark = COVER_DARKEN / 100;
       ctx.fillStyle = 'rgba(0,0,0,' + (dark * 0.45) + ')';
       ctx.fillRect(0, 0, W, H);
-      if (showTitle) {
-        const cy = opts.pos === 'lower' ? box.y + box.h * 0.75 : box.y + box.h / 2;
-        const r = Math.max(W, H) * 0.6;
-        const g = ctx.createRadialGradient(W / 2, cy, 0, W / 2, cy, r);
-        g.addColorStop(0, 'rgba(0,0,0,' + (dark * 0.6) + ')');
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-      }
-    }
-    if (showTitle) {
-      if (opts.logo) {
-        const s = Math.min(box.w / opts.logo.width, box.h / opts.logo.height);
-        const w = opts.logo.width * s, h = opts.logo.height * s;
-        const y = opts.pos === 'lower' ? box.y + box.h - h : box.y + (box.h - h) / 2;
-        ctx.drawImage(opts.logo, box.x + (box.w - w) / 2, y, w, h);
-      } else if (opts.title) {
-        const { weight, family } = fontParts();
-        const t = wrapTitle(ctx, opts.title, box.w, box.h, weight, family);
-        ctx.font = t.font(t.size);
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = opts.color;
-        ctx.shadowColor = 'rgba(0,0,0,0.55)';
-        ctx.shadowBlur = t.size * 0.18;
-        ctx.shadowOffsetY = t.size * 0.04;
-        const lineH = t.size * 1.05;
-        const blockH = lineH * t.lines.length;
-        let y = opts.pos === 'lower' ? box.y + box.h - blockH + lineH / 2 : box.y + box.h / 2 - blockH / 2 + lineH / 2;
-        for (const line of t.lines) { ctx.fillText(line, W / 2, y); y += lineH; }
-        ctx.shadowColor = 'transparent';
-      }
-    }
-    if (opts.showSafe) {
-      ctx.setLineDash([Math.max(4, W / 120), Math.max(3, W / 200)]);
-      ctx.lineWidth = Math.max(1, W / 500);
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      ctx.strokeRect(box.x, box.y, box.w, box.h);
+      const cy = box.y + box.h / 2;
+      const g = ctx.createRadialGradient(W / 2, cy, 0, W / 2, cy, Math.max(W, H) * 0.6);
+      g.addColorStop(0, 'rgba(0,0,0,' + (dark * 0.6) + ')');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      const t = fitTitle(ctx, text, box.w, box.h);
+      ctx.font = t.font;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = 'rgba(0,0,0,0.55)';
+      ctx.shadowBlur = t.size * 0.18;
+      ctx.shadowOffsetY = t.size * 0.04;
+      const lineH = t.size * 1.05;
+      let y = cy - (lineH * t.lines.length) / 2 + lineH / 2;
+      for (const line of t.lines) { ctx.fillText(line, W / 2, y); y += lineH; }
     }
     ctx.restore();
   }
 
-  function coverOpts(hq, showSafe) {
-    const c = state.cover;
-    return {
-      bitmap: coverBitmap(), fx: c.fx / 100, fy: c.fy / 100, darken: c.darken, pos: c.pos, color: c.color,
-      title: (c.title || state.text.name || '').trim(), logo: state.logo, iconTitle: c.iconTitle, showSafe, hq
-    };
-  }
+  function coverBitmap() { return state.images.find((x) => x.id === state.coverId && x.status === 'ok')?.bitmap || null; }
 
   let coverRaf = 0;
   function scheduleCovers() {
-    if (coverRaf) return;
+    if (coverRaf || !state.project) return;
     coverRaf = requestAnimationFrame(() => { coverRaf = 0; renderCoverPreviews(); });
   }
 
@@ -730,74 +549,40 @@
           el('figcaption', { text: spec.label + ' ' + spec.w + 'x' + spec.h })));
       }
     }
-    const opts = coverOpts(false, state.cover.safe);
+    const bm = coverBitmap();
     for (const spec of COVERS) {
       const c = box.querySelector('canvas[data-key="' + spec.key + '"]');
-      drawCover(c.getContext('2d'), spec, c.width, c.height, opts);
+      drawCover(c.getContext('2d'), spec, c.width, c.height, bm, state.coverTitle);
     }
   }
 
   async function renderCoverPng(spec) {
     const c = document.createElement('canvas');
     c.width = spec.w; c.height = spec.h;
-    drawCover(c.getContext('2d'), spec, spec.w, spec.h, coverOpts(true, false));
-    const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+    drawCover(c.getContext('2d'), spec, spec.w, spec.h, coverBitmap(), state.coverTitle);
+    const blob = await toPng(c);
     c.width = 0; c.height = 0;
     return blob;
   }
 
-  async function ensureFont() {
-    const { weight, family } = fontParts();
-    try { await document.fonts.load(weight + ' 64px "' + family + '"'); } catch (e) { /* fallback font */ }
-  }
-
   function initCovers() {
-    const c = state.cover;
-    const bind = (id, key, ev = 'input', conv = (v) => v) => {
-      const n = $(id);
-      n.addEventListener(ev, async () => {
-        c[key] = n.type === 'checkbox' ? n.checked : conv(n.value);
-        if (key === 'font') await ensureFont();
-        if (key === 'darken') $('#darken-out').textContent = n.value + '%';
-        scheduleCovers();
-      });
-    };
-    bind('#cover-image', 'imageId', 'change');
-    bind('#cover-font', 'font', 'change');
-    bind('#cover-color', 'color');
-    bind('#cover-pos', 'pos', 'change');
-    bind('#cover-darken', 'darken', 'input', Number);
-    bind('#cover-fx', 'fx', 'input', Number);
-    bind('#cover-fy', 'fy', 'input', Number);
-    bind('#cover-safe', 'safe', 'change');
-    bind('#icon-title', 'iconTitle', 'change');
-    $('#cover-title').addEventListener('input', (e) => { c.title = e.target.value; c.titleEdited = true; scheduleCovers(); });
-    $('#key-art').addEventListener('change', async (e) => {
-      const f = e.target.files[0];
-      if (!f) return;
-      try { state.keyArt = await createImageBitmap(f); c.imageId = 'key'; renderCoverSelect(); scheduleCovers(); } catch (x) { /* unsupported */ }
-    });
-    $('#logo-file').addEventListener('change', async (e) => {
-      const f = e.target.files[0];
-      state.logo = null;
-      if (f) { try { state.logo = await createImageBitmap(f); } catch (x) { /* unsupported */ } }
-      scheduleCovers();
-    });
-    ensureFont().then(scheduleCovers);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleCovers);
+    $('#cover-title').addEventListener('input', (e) => { state.coverTitle = e.target.value; state.coverTitleEdited = true; scheduleCovers(); });
+    if (document.fonts) {
+      document.fonts.load(COVER_FONT.weight + ' 64px "' + COVER_FONT.family + '"').then(scheduleCovers, () => {});
+      document.fonts.ready.then(scheduleCovers);
+    }
   }
 
   /* ---------- Step 5: what Devpost doesn't have ---------- */
   const CHECKS = [
-    { id: 'trailer', t: 'Trailer (MP4)', d: 'H.264/AAC, 1080p to 2K, 30 seconds to 2 minutes. Only Meta Quest hardware on screen. Your logo only at the start and the end. Cut it from your original footage.', link: LINKS.trailer },
+    { id: 'trailer', t: 'Trailer (MP4)', d: 'H.264/AAC, 1080p to 2K, 30 seconds to 2 minutes. Only Meta Quest hardware on screen. Your logo only at the start and the end.', link: LINKS.trailer },
     { id: 'category', t: 'Category and genres', d: 'App Metadata > Categorization in the Developer Dashboard.', link: LINKS.metadata },
     { id: 'specs', t: 'Specs', d: 'Game modes, supported controllers (say hand tracking!), play area, player modes, comfort level, internet connection, languages.', link: LINKS.metadata },
-    { id: 'details', t: 'Publisher name, website, privacy policy link', d: 'The privacy policy link is required. Support and terms of service links are optional.', link: LINKS.metadata },
+    { id: 'details', t: 'Publisher name, website, privacy policy link', d: 'The privacy policy link is required.', link: LINKS.metadata },
     { id: 'rating', t: 'Content rating (IARC)', d: 'A developer contact email and an IARC certificate, requested from the Dashboard.', link: LINKS.metadata },
-    { id: 'logo', t: 'Logo (optional)', d: 'Transparent 32-bit PNG, up to 9000x1440.', link: LINKS.assets },
-    { id: 'comingsoon', t: 'Coming Soon page (recommended)', d: 'People can wishlist your app up to 360 days before launch. Only possible during your first app submission, and Meta reviews it.', link: LINKS.prelaunch },
-    { id: 'testers', t: 'A release channel for testers', d: 'Private channel, invite by email or link. 200 testers by default, up to 2,500. Testers must be 18 or older.', link: LINKS.channels },
-    { id: 'competition', t: 'Entered the Meta Start competition?', d: 'Keep your build available in the "Competition" release channel until the winners are announced (rules, section 4).', link: LINKS.rules }
+    { id: 'comingsoon', t: 'Coming Soon page (recommended)', d: 'People can wishlist your app up to 360 days before launch. Only possible during your first app submission.', link: LINKS.prelaunch },
+    { id: 'testers', t: 'A release channel for testers', d: 'Private channel, invite by email or link. Up to 2,500 testers, 18 or older.', link: LINKS.channels },
+    { id: 'competition', t: 'Entered the Meta Start competition?', d: 'Keep your build in the "Competition" release channel until the winners are announced.', link: LINKS.rules }
   ];
 
   function renderChecklist() {
@@ -829,30 +614,37 @@
   }
 
   /* ---------- Step 6: summary and download ---------- */
-  function textOk() { return !textTips().some(([k]) => k === 'bad'); }
-
   function renderSummary() {
     if (!state.project) return;
     const s = $('#summary');
     s.textContent = '';
-    const shots = Math.min(state.images.length, SHOTS_NEEDED);
-    const done = CHECKS.filter((c) => state.checklist[c.id]).length;
+    const textOk = !textTips().some(([k]) => k === 'bad');
     const items = [
-      [textOk() ? 'Ready' : 'Fix it', 'Store text'],
-      [shots + ' / ' + SHOTS_NEEDED, 'Screenshots'],
-      [String(COVERS.length), 'Cover drafts'],
-      [done + ' / ' + CHECKS.length, 'Checklist']
+      [textOk ? 'Ready' : 'Fix it', 'Store text'],
+      [state.selected.length + ' / ' + SHOTS_NEEDED, 'Screenshots'],
+      [String(COVERS.length), 'Covers'],
+      [CHECKS.filter((c) => state.checklist[c.id]).length + ' / ' + CHECKS.length, 'Checklist']
     ];
     for (const [b, t] of items) s.append(el('div', {}, el('b', { text: b }), el('span', { text: t })));
   }
 
-  function reportMarkdown(shotInfo) {
+  function storyMarkdown() {
+    const p = state.project;
+    const lines = ['# ' + p.title, '', p.tagline, ''];
+    for (const s of p.sections) {
+      if (s.heading) lines.push('## ' + s.heading, '');
+      for (const x of s.paras) lines.push(typeof x === 'string' ? x : x.list.map((i) => '- ' + i).join('\n'), '');
+    }
+    return lines.join('\n');
+  }
+
+  function reportMarkdown(shots) {
     const t = state.text, p = state.project;
     const mark = (ok) => (ok ? '[x]' : '[ ]');
     const lines = [
       '# Store Kit report: ' + (t.name || p.title), '',
-      'Made with Devpost to Store Kit from ' + (state.url || p.url || 'a Devpost page') + ' on ' + new Date().toISOString().slice(0, 10) + '.',
-      'This is a starting point, not a finished submission. Check everything against Meta\'s guidelines before you submit.', '',
+      'Made with Devpost to Store Kit from ' + (p.url || 'a Devpost page') + ' on ' + new Date().toISOString().slice(0, 10) + '.',
+      "This is a starting point, not a finished submission. Check everything against Meta's guidelines before you submit.", '',
       '## Store text', '',
       mark(t.name && t.name.length <= LIMITS.name) + ' App name: ' + t.name.length + ' / ' + LIMITS.name,
       mark(t.short && t.short.length <= LIMITS.short) + ' Short description: ' + t.short.length + ' / ' + LIMITS.short,
@@ -862,16 +654,15 @@
     const tips = textTips();
     if (tips.length) { lines.push('Notes:'); for (const [, m] of tips) lines.push('- ' + m); lines.push(''); }
     lines.push('## Screenshots (5 needed, 2560x1440)', '');
-    if (!shotInfo.length) lines.push('[ ] No screenshots yet.');
-    shotInfo.forEach((si, i) => { lines.push(mark(!si.flags.some(([k]) => k === 'bad')) + ' screenshot-' + (i + 1) + '.png: ' + si.flags.map(([, m]) => m).join(' ')); });
-    if (shotInfo.length < SHOTS_NEEDED) lines.push('[ ] Missing ' + (SHOTS_NEEDED - shotInfo.length) + ' screenshot(s).');
-    lines.push('', 'Also check by eye: real in-app content, no text, banners, badges or logos, 1 or 2 mixed reality or third-person shots at most.', '');
-    lines.push('## Cover drafts', '');
-    for (const c of COVERS) lines.push('[ ] covers/' + c.key + '-' + c.w + 'x' + c.h + '.png: check the title is readable, inside the safe area, no text in corners.');
-    lines.push('', 'Exact safe areas: Meta bleed templates, ' + LINKS.templates, '');
-    lines.push('## Not on Devpost', '');
+    shots.forEach((img, i) => { const [k, note] = sizeNote(img); lines.push(mark(k !== 'bad') + ' screenshot-' + (i + 1) + '.png (from ' + note + ')'); });
+    if (shots.length < SHOTS_NEEDED) lines.push('[ ] Missing ' + (SHOTS_NEEDED - shots.length) + ' screenshot(s).');
+    if (shots.length) for (const w of shotWarnings()) lines.push('- ' + w);
+    lines.push('', '## Covers', '');
+    for (const c of COVERS) lines.push('[ ] covers/' + c.key + '-' + c.w + 'x' + c.h + '.png: check the title is readable and away from the edges.');
+    if (!state.coverTitle.trim()) lines.push('', 'No text on the covers yet: Meta asks for your exact app title on every cover except the icon.');
+    lines.push('', 'Exact safe areas: Meta bleed templates, ' + LINKS.templates, '', '## Not on Devpost', '');
     for (const c of CHECKS) lines.push(mark(state.checklist[c.id]) + ' ' + c.t + ': ' + c.d + ' (' + c.link + ')');
-    lines.push('', '## Sources', '', '- Asset guidelines: ' + LINKS.assets, '- App metadata: ' + LINKS.metadata, '- Pre-launch listings: ' + LINKS.prelaunch, '- Release channels: ' + LINKS.channels, '- Submitting your app: ' + LINKS.submit, '');
+    lines.push('', '## Sources', '', '- Asset guidelines: ' + LINKS.assets, '- App metadata: ' + LINKS.metadata, '- Pre-launch listings: ' + LINKS.prelaunch, '- Release channels: ' + LINKS.channels, '');
     return lines.join('\n');
   }
 
@@ -880,8 +671,8 @@
       'DEVPOST TO STORE KIT', '',
       'What is inside:',
       '  text/         Name, short and long description, search keywords, and your original Devpost story.',
-      '  screenshots/  Up to 5 screenshots at 2560x1440 (16:9, PNG).',
-      '  covers/       Cover drafts: hero, landscape, square, portrait, mini, icon, trailer cover.',
+      '  screenshots/  Your 5 screenshots at 2560x1440 (PNG), in the order you picked them.',
+      '  covers/       Hero, landscape, square, portrait, mini, icon and trailer cover.',
       '  trailer/      Notes for your Store trailer.',
       '  report.md     What passes, what to check by eye, and what is still missing.', '',
       'Next steps:',
@@ -889,7 +680,7 @@
       '  2. Want a Coming Soon page? Choose it during your FIRST submission (up to 360 days before launch).',
       '  3. Paste your text, upload screenshots and covers, then fill in what report.md lists as missing.',
       '  4. Check every asset against ' + LINKS.assets, '',
-      'This tool is a community helper, not an official Meta or Devpost product.'
+      'Community tool, not an official Meta or Devpost product.'
     ].join('\n');
   }
 
@@ -903,10 +694,8 @@
       '- 30 seconds to 2 minutes.',
       '- Only Meta Quest headsets, controllers and hardware on screen.',
       '- Your logo only at the start and the end.',
-      '- Follow the hardware safety guidelines (play area, wrist straps).',
       '- Best moment first: it is made for strangers scrolling the Store, not for judges.',
-      '- Cut it from your original footage, not from a YouTube download.',
-      '- Also prepare a trailer cover image, 2560x1440 PNG (a draft is in covers/).', '',
+      '- Cut it from your original footage, not from a YouTube download.', '',
       'Spec: ' + LINKS.trailer
     ].join('\n');
   }
@@ -914,33 +703,29 @@
   async function download() {
     const btn = $('#download');
     btn.disabled = true;
+    const status = (m) => setStatus('#download-status', m, '');
     try {
       const root = (state.slug || slugify(state.text.name)) + '-store-kit/';
-      const files = [];
-      const status = (m) => setStatus('#download-status', m, '');
-      status('Writing text...');
-      files.push({ name: root + 'README.txt', data: readme() });
-      files.push({ name: root + 'text/app-name.txt', data: state.text.name });
-      files.push({ name: root + 'text/short-description.txt', data: state.text.short });
-      files.push({ name: root + 'text/long-description.txt', data: state.text.long });
-      files.push({ name: root + 'text/search-keywords.txt', data: state.text.keywords });
-      files.push({ name: root + 'text/devpost-story.md', data: storyMarkdown() });
-      files.push({ name: root + 'trailer/trailer-notes.txt', data: trailerNotes() });
-      const shots = state.images.slice(0, SHOTS_NEEDED);
-      const shotInfo = [];
+      const files = [
+        { name: root + 'README.txt', data: readme() },
+        { name: root + 'text/app-name.txt', data: state.text.name },
+        { name: root + 'text/short-description.txt', data: state.text.short },
+        { name: root + 'text/long-description.txt', data: state.text.long },
+        { name: root + 'text/search-keywords.txt', data: state.text.keywords },
+        { name: root + 'text/devpost-story.md', data: storyMarkdown() },
+        { name: root + 'trailer/trailer-notes.txt', data: trailerNotes() }
+      ];
+      const shots = state.selected.map((id) => state.images.find((x) => x.id === id)).filter((x) => x && x.status === 'ok');
       for (let i = 0; i < shots.length; i++) {
         status('Making screenshot ' + (i + 1) + ' of ' + shots.length + '...');
         files.push({ name: root + 'screenshots/screenshot-' + (i + 1) + '.png', data: await renderScreenshotPng(shots[i]) });
-        shotInfo.push({ flags: shotFlags(shots[i], i) });
       }
-      await ensureFont();
       for (const spec of COVERS) {
-        status('Drawing ' + spec.label.toLowerCase() + '...');
+        status('Making the ' + spec.label.toLowerCase() + '...');
         files.push({ name: root + 'covers/' + spec.key + '-' + spec.w + 'x' + spec.h + '.png', data: await renderCoverPng(spec) });
       }
-      files.push({ name: root + 'report.md', data: reportMarkdown(shotInfo) });
-      const src = Object.assign({}, state.project, { exportedFrom: state.url || state.project.url });
-      files.push({ name: root + 'source/devpost.json', data: JSON.stringify(src, null, 2) });
+      files.push({ name: root + 'report.md', data: reportMarkdown(shots) });
+      files.push({ name: root + 'source/devpost.json', data: JSON.stringify(state.project, null, 2) });
       status('Zipping...');
       const zip = await window.StoreKitZip.makeZip(files);
       const a = el('a', { href: URL.createObjectURL(zip), download: root.slice(0, -1) + '.zip' });
@@ -955,28 +740,29 @@
   }
 
   /* ---------- Starting a project ---------- */
-  function startProject(project) {
+  function startProject(project, localImages) {
     state.project = project;
-    state.drafts = makeDrafts(project);
-    const saved = state.slug ? store.get('storekit:text:' + state.slug) : null;
-    state.text = saved && typeof saved.name === 'string' ? Object.assign({ name: '', short: '', long: '', keywords: '' }, saved) : Object.assign({}, state.drafts);
-    state.checklist = (state.slug && store.get('storekit:check:' + state.slug)) || {};
-    state.cover.title = state.text.name;
-    state.cover.titleEdited = false;
-    $('#cover-title').value = state.text.name;
+    const drafts = makeDrafts(project);
+    const saved = store.get('storekit:text:' + state.slug);
+    state.text = saved && typeof saved.name === 'string' ? Object.assign({ name: '', short: '', long: '', keywords: '' }, saved) : drafts;
+    state.checklist = store.get('storekit:check:' + state.slug) || {};
+    state.images = []; state.selected = []; state.coverId = '';
+    state.coverTitle = state.text.name; state.coverTitleEdited = false;
+    $('#cover-title').value = state.coverTitle;
     for (const id of ['#step-text', '#step-shots', '#step-covers', '#step-missing', '#step-download']) $(id).hidden = false;
     renderTextFields();
-    renderStory();
-    renderGallery();
-    renderShots();
-    renderCoverSelect();
     renderChecklist();
-    renderSummary();
-    scheduleCovers();
-    if (!location.hash.startsWith('#demo=')) $('#step-text').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // Devpost gallery order: the first 5 are picked by default, the first one is the cover image.
+    const pending = [];
+    if (localImages) localImages.forEach((c, i) => finishImage(newImage('sample ' + (i + 1), 'demo'), c));
+    else for (const g of project.gallery) pending.push([newImage(g.alt || 'Devpost image', 'devpost'), g.url]);
+    state.selected = state.images.slice(0, SHOTS_NEEDED).map((x) => x.id);
+    state.coverId = state.images[0]?.id || '';
+    for (const [img, url] of pending) loadRemote(img, url);
+    refreshImages();
   }
 
-  /* ---------- Sample project ---------- */
+  /* ---------- Hidden sample project (open the page with #demo, used for slides and testing) ---------- */
   function demoImage(seed) {
     const W = 1920, H = 1080;
     const c = document.createElement('canvas');
@@ -1004,49 +790,32 @@
     return c;
   }
 
-  async function loadDemo() {
+  function loadDemo() {
+    state.slug = 'hand-garden-sample';
     const project = {
       title: 'Hand Garden',
       tagline: 'Grow a tiny garden on your desk with your bare hands',
       sections: [
         { heading: 'Inspiration', paras: ['Our balcony garden died during exam week. We wanted a garden you can care for in two minutes, anywhere, with no dirt on the carpet.'] },
         { heading: 'What it does', paras: ['Hand Garden turns your desk into a tiny mixed reality garden. Pinch to plant seeds, cup your hands to water them, and snap your fingers to call the bees.', 'Every plant reacts to your hands. Come back every day to see what grew overnight.', { list: ['Plant, water and harvest with hand tracking', '12 plants to discover', 'Relaxing two-minute sessions'] }] },
-        { heading: 'How we built it', paras: ['We built it in Unity with the Meta XR SDK for the competition. The judges asked for hand tracking, so every action uses your hands.'] },
+        { heading: 'How we built it', paras: ['We built it in Unity with the Meta XR SDK for the competition.'] },
         { heading: "What's next for Hand Garden", paras: ['Seasons, rare seeds, and a shared garden you can visit with friends.'] }
       ],
-      builtWith: ['unity', 'c#', 'meta xr sdk'], links: [], gallery: [], videos: [], thumbnail: '', url: 'https://devpost.com/software/hand-garden-sample'
+      gallery: [], videos: [], builtWith: ['unity'], url: 'https://devpost.com/software/hand-garden-sample'
     };
-    state.url = ''; state.slug = 'hand-garden-sample';
-    state.images = []; state.cover.imageId = '';
-    startProject(project);
-    setStatus('#source-status', 'Loaded the sample project. Scroll down.', 'ok');
-    for (let i = 0; i < 6; i++) addBitmap(demoImage(i), 'sample ' + (i + 1), 'demo');
+    startProject(project, [0, 1, 2, 3, 4, 5].map(demoImage));
+    setStatus('#source-status', 'Loaded the sample project.', 'ok');
+    const jump = location.hash.split('=')[1];
+    const t = jump && $('#step-' + jump);
+    if (t) { document.body.setAttribute('data-only', jump); t.classList.add('only'); }
   }
 
   /* ---------- Boot ---------- */
   function init() {
     initSource();
-    initDrop();
     initCovers();
-    $('#copy-ai-prompt').addEventListener('click', (e) => copyText(aiPrompt(), e.currentTarget));
-    $('#reset-text').addEventListener('click', () => {
-      if (!state.drafts) return;
-      state.text = Object.assign({}, state.drafts);
-      renderTextFields();
-    });
     $('#download').addEventListener('click', download);
-    // #demo loads the sample project. #demo=covers (or text, shots, missing, download) also jumps to that step.
-    if (location.hash.startsWith('#demo')) {
-      const jump = location.hash.split('=')[1];
-      loadDemo().then(() => {
-        const t = jump && $('#step-' + jump);
-        if (!t) return;
-        // Show only that step (handy for screenshots and slides).
-        document.body.setAttribute('data-only', jump);
-        t.classList.add('only');
-        scheduleCovers();
-      });
-    }
+    if (location.hash.startsWith('#demo')) loadDemo();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
